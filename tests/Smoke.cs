@@ -88,6 +88,24 @@ partial class MainWindow
                 Video("ccccccccccc","Evening Light",97), Video("ddddddddddd","Another Recording",97),
                 Video("eeeeeeeeeee","Evening Light",110)]);
             Check(options.Length==2 && options[0].EndsWith("ccccccccccc"),"Alternate credits prioritise the closest duration and filter live versions");
+            var featured = original with {Title="Evening Light (feat. Guest)", Artist="First Credit, Guest", Album="Twilight"};
+            var wrong=Video("ddddddddddd","Another Recording",97);
+            var alternate=Video("eeeeeeeeeee","Evening Light (lyrics)",97);
+            var official=Video("fffffffffff","Evening Light",97);
+            var browse=Video("MPREb_not_a_video","Evening Light",97);
+            foreach (var item in new[]{wrong,alternate,official,browse}) item["channel"]="First Credit";
+            official["album"]="Twilight";
+            var ranked=Sources.Rank(featured,[wrong,browse,alternate,official]);
+            Check(ranked.Length==2 && ranked[0].Url.EndsWith("fffffffffff"),"Prefer album recordings, tolerate feature suffixes and skip browse pages");
+            Check(Sources.Score(original with {Title="Evening Light (Reprise)"},"Evening Light","First Credit",97)<0,
+                "Reject missing version label");
+            Check(Sources.Score(original,"Evening Light (Official Video)","First Credit",97)>=0,
+                "Allow official video suffix");
+            var tags=TrackTags.Merge(featured,wrong,"Other album",false);
+            Check(tags.Title==featured.Title && tags.Artist==featured.Artist && tags.Album=="Twilight"
+                && tags.PrimaryArtist=="First Credit","Prefer source credits and album");
+            Check(TrackTags.Merge(original,wrong,"Other album",true).Album=="","Do not import an unrelated reupload's album");
+            Check(TrackTags.Merge(original,wrong,"Twilight",false).Album=="Twilight","Fill a missing album from YouTube Music");
 
             // Compare a shifted, attenuated excerpt with its source and an unrelated recording.
             float[] Noise(int seed)
@@ -108,16 +126,24 @@ partial class MainWindow
             {
                 using var cts=new CancellationTokenSource(TimeSpan.FromSeconds(65));
                 var song=(await Sources.Expand(Sources.Parse("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT"),cts.Token)).Single();
-                Check(song.Title=="Never Gonna Give You Up" && song.Art.Length>0,"Live Spotify metadata");
+                song=await TrackTags.Spotify(song,cts.Token);
+                Check(song.Title=="Never Gonna Give You Up" && song.Art.Length>0 && song.Year=="1987" &&
+                    song.Number=="1" && song.Album=="Whenever You Need Somebody","Live Spotify metadata");
                 var plan=await Sources.Match(song,cts.Token);
                 Check(plan.Preview==null,"Direct artist match skips preview comparison");
-                var match=plan.Videos.Single();
-                Log("YouTube match "+match);
+                Check(plan.FromMusic && plan.Videos.First().Album==song.Album,"Live YouTube Music album match");
+                var match=plan.Videos.First().Url;
+                Log("YouTube Music match "+match);
                 var meta=await Media.Yt(["--no-playlist","--no-warnings","--simulate","--print","video:%(.{title,artist,track,album,channel,uploader,ext,duration})j","-f","ba/b","--",match],cts.Token);
                 Log("YouTube metadata "+meta);
                 Check(meta.Contains("Never Gonna Give You Up",StringComparison.OrdinalIgnoreCase),"Matched video");
                 var playlist=await Sources.Expand(Sources.Parse("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"),cts.Token);
                 Check(playlist.Count>0,"Spotify public playlist ("+playlist.Count+")");
+                var itemTags=await TrackTags.Spotify(playlist.First(),cts.Token);
+                Check(itemTags.Art.Length>0 && itemTags.Album.Length>0,"Playlist items use track artwork and album");
+                var album=await Sources.Expand(Sources.Parse("https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy"),cts.Token);
+                Check(album.Count>1 && album.All(t=>t.PrimaryArtist=="Pitbull" && t.Album=="Global Warming" && t.Art.Length>0)
+                    && album.First().Artist.Contains("Sensato"),"Album grouping with per-song guest credits");
             }
             Log("DONE");
         }

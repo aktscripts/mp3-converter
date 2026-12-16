@@ -4,9 +4,11 @@ using System.Text.RegularExpressions;
 namespace Mp3Converter;
 
 record Track(string Source, string Url, string Title, string Artist = "", double Seconds = 0,
-    string Album = "", string Art = "", string Local = "", string Preview = "")
+    string Album = "", string Art = "", string Local = "", string Preview = "",
+    string AlbumArtist = "", string Year = "", string Number = "")
 {
     public string Label => Artist == "" ? Title : $"{Artist} — {Title}";
+    public string PrimaryArtist => AlbumArtist.Length > 0 ? AlbumArtist : Artist.Split(',')[0].Trim();
 }
 
 static class Sources
@@ -48,17 +50,20 @@ static class Sources
             var data = Regex.Match(html, @"<script[^>]*id=""__NEXT_DATA__""[^>]*>(.*?)</script>", RegexOptions.Singleline);
             var entity = data.Success ? JsonNode.Parse(data.Groups[1].Value)?["props"]?["pageProps"]?["state"]?["data"]?["entity"] : null;
             if (entity is null) throw new Exception("Couldn’t read Spotify’s public player. Try a public link or paste a YouTube URL.");
+            var art = entity["visualIdentity"]?["image"]?.AsArray().OrderByDescending(i => i?["maxHeight"]?.GetValue<int>()).FirstOrDefault().Field("url") ?? "";
             if (entity["trackList"] is JsonArray tracks)
             {
+                bool album = entity.Field("type") == "album";
                 return tracks.OfType<JsonObject>().Where(t => t.Field("uri").StartsWith("spotify:track:"))
                     .Select(t => new Track("Spotify", "https://open.spotify.com/embed/track/" + t.Field("uri").Split(':').Last(),
                         t.Field("title"), t.Field("subtitle").Replace('\u00a0', ' '), Duration(t) / 1000,
-                        entity.Field("type") == "album" ? entity.Field("title") : "",
-                        Preview: t["audioPreview"].Field("url"))).ToList();
+                        Album: album ? entity.Field("title") : "", Art: album ? art : "",
+                        Preview: t["audioPreview"].Field("url"),
+                        AlbumArtist: album ? entity.Field("subtitle").Split(',')[0].Trim() : "")).ToList();
             }
             var artist = string.Join(", ", entity["artists"]?.AsArray().Select(a => a.Field("name")) ?? []);
-            var art = entity["visualIdentity"]?["image"]?.AsArray().OrderByDescending(i => i?["maxHeight"]?.GetValue<int>()).FirstOrDefault().Field("url") ?? "";
-            return [link with { Title = entity.Field("title"), Artist = artist, Seconds = Duration(entity) / 1000,
+            var primary = entity["artists"]?.AsArray().FirstOrDefault().Field("name") ?? "";
+            return [link with { Title = entity.Field("title"), Artist = artist, AlbumArtist = primary, Seconds = Duration(entity) / 1000,
                 Art = art, Preview = entity["audioPreview"].Field("url") }];
         }
         if (link.Url.Contains("/playlist?"))
@@ -76,31 +81,55 @@ static class Sources
         return lines.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(s => JsonNode.Parse(s)).OfType<JsonNode>().ToList();
     }
 
-    static string[] Words(string s) => Regex.Split(s.ToLowerInvariant().Normalize(System.Text.NormalizationForm.FormD)
-        .Replace("’", "").Replace("'", ""), @"[^\p{L}\p{Nd}]+").Where(w => w.Length > 0).Distinct().ToArray();
+    static string[] Words(string s)
+    {
+        string normalized = s.ToLowerInvariant().Normalize(System.Text.NormalizationForm.FormD);
+        normalized = Regex.Replace(normalized, @"[\p{Mn}’']", "");
+        return Regex.Split(normalized, @"[^\p{L}\p{Nd}]+").Where(w => w.Length > 0).Distinct().ToArray();
+    }
+
+    static string[] TitleWords(string title) => Words(Regex.Replace(title,
+        @"\s*[\(\[]\s*(?:feat(?:uring)?\.?|ft\.?|with)\s+[^\)\]]*[\)\]]|\s+(?:feat|ft)\.\s+.*$", "",
+        RegexOptions.IgnoreCase));
 
     internal static double Score(Track track, string title, string channel, double seconds)
     {
-        var target = Words(Regex.Split(track.Title, @"\s*[\(\[]feat\.", RegexOptions.IgnoreCase)[0]);
+        var target = TitleWords(track.Title);
+        var actual = TitleWords(title);
         var artist = Words(track.Artist.Split(',')[0]);
         var all = Words(title + " " + channel);
         var delta = Math.Abs(track.Seconds - seconds);
         if (track.Seconds > 0 && (seconds <= 0 || delta > Math.Max(15, track.Seconds * .08))) return -1;
-        if (target.Length == 0 || target.Intersect(Words(title)).Count() < target.Length * .75 ||
-            artist.Length > 0 && !artist.Intersect(all).Any()) return -1;
-        string[] variants = ["live", "cover", "remix", "slowed", "sped", "karaoke", "instrumental", "nightcore"];
-        if (variants.Intersect(Words(title)).Except(Words(track.Label)).Any()) return -1;
-        return target.Intersect(all).Count() * 4 + artist.Intersect(all).Count() * 2 - delta * .4 +
+        if (target.Length == 0 || target.Intersect(actual).Count() < target.Length * .8 ||
+            artist.Intersect(all).Count() < artist.Length * .75) return -1;
+        string[] variants = ["live", "cover", "remix", "slowed", "sped", "karaoke", "instrumental", "nightcore",
+            "interlude", "intro", "outro", "skit", "reprise", "prelude", "acoustic"];
+        if (variants.Any(v => target.Contains(v) != actual.Contains(v) && !artist.Contains(v))) return -1;
+        var lyrics = actual.Except(target).Any(w => w is "lyrics" or "lyric");
+        return 10 + target.Intersect(actual).Count() * 4 + artist.Length * 2 - delta * .4 +
+            (target.SequenceEqual(actual) ? 4 : 0) - (lyrics ? 8 : 0) +
             (channel.EndsWith(" - Topic", StringComparison.OrdinalIgnoreCase) ? 3 : 0);
     }
 
-    internal record MatchPlan(string[] Videos, Uri? Preview = null);
+    internal record Candidate(string Url, string Album = "");
+    internal record MatchPlan(Candidate[] Videos, Uri? Preview = null, bool FromMusic = false);
+
+    internal static Candidate[] Rank(Track track, IEnumerable<JsonNode> entries)
+    {
+        return entries.Where(e => VideoId(e.Field("id"))).Select(e => new {
+            Song = new Candidate(Watch(e.Field("id")), e.Field("album")),
+            Rank = Score(track, e.Field("title"), e.Field("channel"), Duration(e))
+        }).Where(x => x.Rank >= 0)
+          .OrderByDescending(x => x.Rank + (x.Song.Album.Length == 0 ? 0 :
+              Words(x.Song.Album).SequenceEqual(Words(track.Album)) ? 6 : 2))
+          .Select(x => x.Song).DistinctBy(x => x.Url).Take(3).ToArray();
+    }
 
     // Alternate credits are plausible only when the title and duration also agree.
     // These candidates must pass a separate preview comparison before conversion.
     internal static string[] Alternatives(Track track, IEnumerable<JsonNode> entries)
     {
-        var title = Words(track.Title);
+        var title = TitleWords(track.Title);
         if (title.Length == 0 || track.Seconds is < 8 or > 720) return [];
         return entries.Where(e => VideoId(e.Field("id")))
             .Where(e => Math.Abs(Duration(e) - track.Seconds) <= Math.Clamp(track.Seconds * .025, 4, 8))
@@ -112,24 +141,22 @@ static class Sources
             .Select(e => Watch(e.Field("id"))).Distinct().Take(3).ToArray();
     }
 
-    public static async Task<MatchPlan> Match(Track track, CancellationToken token)
+    public static async Task<MatchPlan> Match(Track track, CancellationToken token, bool useMusic = true)
     {
+        List<JsonNode> songs = useMusic ? await MusicSearch.Songs(track, token) : [];
+        var ranked = Rank(track, songs);
+        if (ranked.Length > 0) return new(ranked, FromMusic: true);
         var entries = await Flat("ytsearch6:" + track.Label + " audio", token);
-        var best = entries.Where(e => VideoId(e.Field("id"))).Select(e => new
-        {
-            Id = e.Field("id"),
-            Rank = Score(track, e.Field("title"), e.Field("channel"), Duration(e))
-        }).Where(x => x.Rank >= 0)
-            .OrderByDescending(x => x.Rank).FirstOrDefault();
-        if (best != null) return new([Watch(best.Id)]);
+        ranked = Rank(track, entries);
+        if (ranked.Length > 0) return new(ranked);
         if (!Uri.TryCreate(track.Preview, UriKind.Absolute, out var preview) ||
             preview.Scheme != "https" || !preview.IsDefaultPort || !preview.Host.EndsWith(".scdn.co"))
             throw new Exception("No artist match and Spotify has no usable preview to verify other uploads.");
 
         var byTitle = await Flat("ytsearch15:\"" + track.Title.Replace("\"", "") + "\" song", token);
-        var alternatives = Alternatives(track, byTitle.Concat(entries));
+        var alternatives = Alternatives(track, songs.Concat(byTitle).Concat(entries));
         if (alternatives.Length == 0)
             throw new Exception("No recordings with a matching title and duration were found.");
-        return new(alternatives, preview);
+        return new(alternatives.Select(url => new Candidate(url)).ToArray(), preview);
     }
 }

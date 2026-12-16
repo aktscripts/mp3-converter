@@ -91,14 +91,15 @@ static class Media
         return await Task.Run(() => AudioMatch.Features(bytes, token), token);
     }
 
-    record Downloaded(string Url, string File, string Cover, JsonNode Tags);
+    record Downloaded(string Url, string File, string Cover, JsonNode Tags,
+        string MusicAlbum = "", bool VerifiedAlternate = false);
 
     static async Task<Downloaded> Download(string url, string dir, Action<int> progress, CancellationToken token)
     {
         Directory.CreateDirectory(dir);
         string result = await Yt(["--no-playlist","--no-simulate","--no-warnings","--newline","--progress",
             "--progress-template","download:PROGRESS:%(progress._percent_str)s","--print",
-            "after_move:%(.{title,artist,track,album,channel,uploader,ext,duration})j","--write-thumbnail",
+            "after_move:%(.{title,artist,track,album,album_artist,track_number,release_year,channel,uploader,ext,duration})j","--write-thumbnail",
             "--match-filters","!is_live","-f","ba/b","-o","media.%(ext)s","--",url], token, line =>
         {
             if (double.TryParse(line[9..].TrimEnd('%', ' '), CultureInfo.InvariantCulture, out var v))
@@ -115,16 +116,38 @@ static class Media
 
     static async Task<Downloaded> Resolve(Track track, string work, Action<string, int, string> update, CancellationToken token)
     {
-        Sources.MatchPlan plan = new([track.Url]);
-        if (track.Source == "Spotify")
-        {
-            update("Matching on YouTube", 2, track.Label);
-            plan = await Sources.Match(track, token);
-        }
-        if (plan.Preview == null)
+        if (track.Source != "Spotify")
         {
             update("Connecting", 5, track.Label);
-            return await Download(plan.Videos[0], work, p => update("Downloading", 5 + p * 65 / 100, track.Label), token);
+            return await Download(track.Url, work, p => update("Downloading", 5 + p * 65 / 100, track.Label), token);
+        }
+
+        update("Searching YouTube Music", 2, track.Label);
+        var plan = await Sources.Match(track, token);
+        var attempted = new HashSet<string>();
+        Exception? lastError = null;
+        while (plan.Preview == null)
+        {
+            foreach (var song in plan.Videos)
+            {
+                if (!attempted.Add(song.Url)) continue;
+                token.ThrowIfCancellationRequested();
+                update(attempted.Count == 1 ? "Connecting" : "Trying another match", 5, track.Label);
+                try
+                {
+                    var dir = Path.Combine(work, $"download-{attempted.Count}");
+                    var recording = await Download(song.Url, dir,
+                        p => update("Downloading", 5 + p * 65 / 100, track.Label), token);
+                    return recording with { MusicAlbum = song.Album };
+                }
+                catch (Exception ex) when (!token.IsCancellationRequested && ex is not IOException)
+                {
+                    lastError = ex;
+                }
+            }
+            if (!plan.FromMusic) throw new Exception("Couldn’t download the matched recording. " + lastError?.Message, lastError);
+            update("Searching YouTube", 3, track.Label);
+            plan = await Sources.Match(track, token, useMusic: false);
         }
 
         update("Checking Spotify preview", 5, track.Label);
@@ -140,7 +163,7 @@ static class Media
         if (preview.Length < AudioMatch.MinimumFeatures) throw new Exception("The Spotify preview is too short to confirm a match.");
 
         int compared = 0;
-        Exception? lastError = null;
+        lastError = null;
         for (int i = 0; i < plan.Videos.Length; i++)
         {
             token.ThrowIfCancellationRequested();
@@ -150,12 +173,12 @@ static class Media
             update(status, start, track.Label);
             try
             {
-                var candidate = await Download(plan.Videos[i], dir,
+                var candidate = await Download(plan.Videos[i].Url, dir,
                     p => update(status, start + p * 60 / (100 * plan.Videos.Length), track.Label), token);
                 var audio = await Fingerprint(candidate.File, dir, (int)Math.Ceiling(track.Seconds) + 10, token);
                 compared++;
                 if (await Task.Run(() => AudioMatch.Matches(preview, audio, token), token))
-                    return candidate; // The verified audio is also the conversion input.
+                    return candidate with { VerifiedAlternate = true };
             }
             catch (Exception ex) when (!token.IsCancellationRequested && ex is not IOException)
             {
@@ -177,18 +200,16 @@ static class Media
             string input = track.Local, url = track.Url, cover = "";
             if (input == "")
             {
+                if (track.Source == "Spotify")
+                {
+                    update("Reading Spotify tags", 1, track.Label);
+                    track = await TrackTags.Spotify(track, token);
+                }
                 var recording = await Resolve(track, work, update, token);
                 url = recording.Url;
                 input = recording.File;
                 cover = recording.Cover;
-                var data = recording.Tags;
-                if (track.Source == "YouTube")
-                {
-                    string tag = data.Field("track");
-                    var artist = data.Field("artist");
-                    if (artist == "") artist = data.Field("channel");
-                    track = track with { Title = tag == "" ? data.Field("title") : tag, Artist = artist, Album = data.Field("album") };
-                }
+                track = TrackTags.Merge(track, recording.Tags, recording.MusicAlbum, recording.VerifiedAlternate);
                 if (Uri.TryCreate(track.Art, UriKind.Absolute, out var art) && art.Scheme == "https" &&
                     (art.Host.EndsWith(".spotifycdn.com") || art.Host == "i.scdn.co"))
                 {
@@ -227,8 +248,7 @@ static class Media
                 args.AddRange(["-map", "0:a:0", "-c:a", "libmp3lame", "-b:a", $"{rate}k", "-id3v2_version", "3", "-ac", "2"]);
                 if (artwork) args.AddRange(["-map",cover!=""?"1:v:0":"0:"+artStream.Field("index"),"-c:v","mjpeg",
                     "-vf","scale=640:640:force_original_aspect_ratio=decrease","-disposition:v","attached_pic","-metadata:s:v","comment=Cover (front)"]);
-                if (track.Local == "") args.AddRange(["-map_metadata","-1","-metadata","artist="+track.Artist,
-                    "-metadata","album="+track.Album,"-metadata","title="+track.Title,"-metadata","comment="+url]);
+                if (track.Local == "") args.AddRange(TrackTags.Arguments(track, url));
                 args.AddRange(["-progress", "pipe:1", "-nostats", temp]);
                 await Run("ffmpeg", args, token, line =>
                 {

@@ -13,7 +13,11 @@ Run `MP3-Converter-Setup.exe`, then open **MP3 Converter** from the Start menu. 
 1. Paste a link, choose your bitrate and click **Convert**. For a playlist, paste the playlist URL. You can also drop local audio or video files into the window.
 2. Click **Open folder** to find your MP3s. Use **Change** to pick a different folder.
 
-Spotify links use public track information to find matching audio on YouTube. If the artist names differ, the app can compare Spotify’s preview with up to three recordings of similar length. It checks the audio on your PC and keeps the Spotify title and artist. This extra check takes a little longer and needs an available preview.
+## Spotify links
+
+The app searches YouTube Music first. It checks several recordings against the title, artist, duration and version, and prefers a matching album. If a recording is unavailable it tries another match, then regular YouTube. When credits differ, the app can compare Spotify’s preview with up to three recordings on your PC.
+
+The MP3 keeps Spotify’s title and artist credits. When available, it also includes the album, album artist, cover art, release year and track number. Playlist entries get their own artwork. The app can fill a missing album name from a matching YouTube Music recording.
 
 Matches can differ, and Spotify may show only part of a playlist. YouTube playlists are limited to 500 entries. Only download content you have permission to save.
 
