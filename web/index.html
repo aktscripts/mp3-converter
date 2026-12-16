@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; connect-src 'none'"
+    />
+    <title>MP3 Converter</title>
+    <link rel="stylesheet" href="style.css" />
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <div class="logo">
+        <svg
+          width="23"
+          height="23"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          stroke-width="2.6"
+          stroke-linecap="round"
+        >
+          <path d="M3 10v4m4.5-8v12M12 3v18m4.5-14v10m4.5-7v4" />
+        </svg>
+      </div>
+      <strong>MP3 Converter</strong>
+      <nav>
+        <button data-action="folder" class="open"><i data-i="folder"></i>Open folder</button>
+        <span class="sep"></span>
+        <button data-action="min" title="Minimise"><i data-i="min"></i></button>
+        <button data-action="max" title="Maximise or restore"><i data-i="max"></i></button>
+        <button data-action="close" title="Close"><i data-i="x"></i></button>
+      </nav>
+    </header>
+    <main>
+      <section class="convert">
+        <canvas aria-hidden="true" id="wave"></canvas>
+        <div class="headline">
+          <h1>Convert to <em>MP3</em></h1>
+          <p>Use a YouTube or Spotify link, or add files from your PC.</p>
+        </div>
+        <form>
+          <label class="field"
+            ><i data-i="link"></i
+            ><input
+              id="url"
+              aria-label="YouTube or Spotify links"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="Paste a track, video or playlist link"
+            /><button type="button" data-action="paste"><i data-i="paste"></i>Paste</button></label
+          >
+          <button type="submit" class="go"><i data-i="download"></i>Convert</button>
+        </form>
+        <div class="options">
+          <button class="add" data-action="files"><i data-i="plus"></i>Add files</button>
+          <span class="sep"></span>
+          <label class="bitrate"
+            ><i data-i="levels"></i>Quality
+            <select id="rate" aria-label="MP3 bitrate">
+              <option value="128">128 kbps</option>
+              <option value="192">192 kbps</option>
+              <option value="256" selected>256 kbps</option>
+              <option value="320">320 kbps</option></select
+            ><i data-i="down"></i
+          ></label>
+        </div>
+      </section>
+      <section class="library">
+        <div class="tabs">
+          <button id="queue" aria-pressed="true"><i data-i="list"></i>Queue <span id="count">0</span></button>
+          <button id="history" aria-pressed="false"><i data-i="clock"></i>History</button>
+          <div class="actions">
+            <button id="cancel" hidden>Cancel all</button><button id="clear" hidden>Clear finished</button>
+          </div>
+        </div>
+        <div id="rows" hidden></div>
+        <div id="empty">
+          <img src="vinyl.svg" alt="" />
+          <h2>Your queue is empty</h2>
+          <p>Drop audio or video files here, or <button data-action="files">browse files</button></p>
+        </div>
+        <div id="nohist" hidden>
+          <i data-i="clock"></i>
+          <h2>No history yet</h2>
+          <p>Saved MP3s will appear here.</p>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <i data-i="folder"></i>Save to <span id="path"></span>
+      <button data-action="change">Change</button>
+      <span class="status"><b></b><span id="state">Ready</span></span>
+    </footer>
+    <div id="drop" hidden>Drop files or links to convert</div>
+    <div id="toast" role="status" hidden></div>
+    <dialog>
+      <h2 id="title"></h2>
+      <p id="body"></p>
+      <div><button id="back">Cancel</button><button id="ok" class="go">OK</button></div>
+    </dialog>
+  </body>
+</html>

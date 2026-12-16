@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="170" height="108" viewBox="0 0 170 108">
+ <defs>
+  <linearGradient id="a" x2="0.7" y2="1"><stop stop-color="#ffae7f"/><stop offset=".5" stop-color="#fb6886"/><stop offset="1" stop-color="#aa5bed"/></linearGradient>
+  <linearGradient id="b" x2=".8" y2="1"><stop stop-color="#605577"/><stop offset=".45" stop-color="#1e1d2c"/><stop offset="1" stop-color="#393749"/></linearGradient>
+  <clipPath id="clip"><rect x="30" y="17" width="77" height="77" rx="7"/></clipPath>
+ </defs>
+ <g transform="translate(107 55)">
+ <circle r="40" fill="url(#b)" stroke="#686076"/>
+ <path d="M0 0L28-27A39 39 0 0 1 39 2ZM0 0L-28 27A39 39 0 0 1-39-2Z" fill="#cebcff" opacity=".17"/>
+ <g stroke="#0c0a14" fill="none" opacity=".6"><circle r="36"/><circle r="33"/><circle r="30"/><circle r="27"/><circle r="24"/><circle r="21"/></g>
+ <circle r="15" fill="url(#a)"/><circle r="4" fill="#2c1c33"/></g>
+ <g transform="rotate(-10 69 56)" clip-path="url(#clip)">
+ <rect x="30" y="17" width="77" height="77" fill="url(#a)"/>
+ <circle cx="71" cy="46" r="17" fill="#ffdaa5"/>
+ <path d="M20 56Q42 40 68 56T118 44V100H20" fill="#dd486f"/>
+ <path d="M20 66Q46 49 60 61T118 48V100H20" fill="#9b407e"/>
+ <path d="M20 65C65 84 76 52 115 68V100H20" fill="#642b72"/>
+ <path d="M20 68C52 59 76 89 116 69V100H20" fill="#35244e"/>
+ <path d="M20 94C48 74 78 91 120 74V100H20" fill="#211d37"/>
+ </g>
+ <path fill="#ffad86" d="M16 33Q17 41 24 42Q17 43 16 51Q15 43 8 42Q15 41 16 33"/>
+ <path fill="#ba8fe1" d="M145 7Q146 14 152 15Q146 16 145 23Q144 16 138 15Q144 14 145 7"/>
+ <circle cx="152" cy="74" r="2" fill="#f9859e"/><circle cx="24" cy="81" r="1.6" fill="#b889ed"/>
+</svg>
