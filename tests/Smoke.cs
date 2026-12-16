@@ -106,6 +106,11 @@ partial class MainWindow
                 && tags.PrimaryArtist=="First Credit","Prefer source credits and album");
             Check(TrackTags.Merge(original,wrong,"Other album",true).Album=="","Do not import an unrelated reupload's album");
             Check(TrackTags.Merge(original,wrong,"Twilight",false).Album=="Twilight","Fill a missing album from YouTube Music");
+            var card=TrackTags.FromPage(original, """
+                <meta name="music:album" content="https://open.spotify.com/album/abcdefghij123456789012"/>
+                <a href="/album/abcdefghij123456789012"><img alt=""/><span>Day &amp; Night</span><div>Album • 2026</div></a>
+                """);
+            Check(card.Album=="Day & Night","Keep the release type and year out of the album name");
 
             // Compare a shifted, attenuated excerpt with its source and an unrelated recording.
             float[] Noise(int seed)

@@ -40,8 +40,10 @@ internal static class TrackTags
             var link = $@"<a\b[^>]*href=""/album/{albumId}""[^>]*>(.{{1,1200}}?)</a>";
             foreach (Match match in Regex.Matches(html, link, RegexOptions.Singleline, timeout))
             {
-                var text = Regex.Replace(match.Groups[1].Value, "<[^>]+>", "");
-                album = WebUtility.HtmlDecode(text).Trim();
+                // An album card can put a separate “Album • 2026” label after the name.
+                album = Regex.Split(match.Groups[1].Value, "<[^>]+>")
+                    .Select(text => WebUtility.HtmlDecode(text).Trim())
+                    .FirstOrDefault(text => text.Length > 0) ?? "";
                 if (album.Length > 0) break;
             }
         }
