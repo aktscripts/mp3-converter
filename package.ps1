@@ -30,7 +30,7 @@ foreach ($pkg in $assets.project.frameworks.Values.downloadDependencies) {
     if ($pkg.name -eq 'Microsoft.NETCore.App.Runtime.win-x64') {Copy-Notices $id @('LICENSE.TXT','THIRD-PARTY-NOTICES.TXT')}
     if ($pkg.name -eq 'Microsoft.WindowsDesktop.App.Runtime.win-x64') {Copy-Notices $id @('LICENSE')}
 }
-Set-Content -LiteralPath "$payload/installed.flag" -Value '1.0.0'
+Set-Content -LiteralPath "$payload/installed.flag" -Value '1.0.1'
 function Get-PinnedFile($url, $file, $sha256) {
     Invoke-WebRequest -Uri $url -OutFile $file
     if ((Get-FileHash -LiteralPath $file).Hash -ne $sha256) {throw "Checksum failed for $file"}

@@ -2,6 +2,8 @@ using Microsoft.Web.WebView2.Core;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json.Nodes;
+using System.Runtime.InteropServices;
 
 namespace Mp3Converter;
 
@@ -78,12 +80,38 @@ partial class MainWindow
             Check(Sources.Parse("https://www.youtube.com/playlist?list=PL123456789").Url.EndsWith("PL123456789"),"YouTube playlist");
             Check(Media.SafeName("CON")=="_CON" && Media.SafeName("A/B")=="A_B","Windows filenames");
             Check(Sources.Score(new Track("Spotify","","Song","Artist",120),"Song (Cover)","Artist",120)<0,"Reject cover");
+            var original=new Track("Spotify","","Evening Light","First Credit",97.3);
+            JsonObject Video(string id, string title, double seconds) => new()
+                { ["id"]=id, ["title"]=title, ["channel"]="Different Credit - Topic", ["duration"]=seconds };
+            var options=Sources.Alternatives(original, [
+                Video("aaaaaaaaaaa","Evening Light (Live)",97), Video("bbbbbbbbbbb","Evening Light",101),
+                Video("ccccccccccc","Evening Light",97), Video("ddddddddddd","Another Recording",97),
+                Video("eeeeeeeeeee","Evening Light",110)]);
+            Check(options.Length==2 && options[0].EndsWith("ccccccccccc"),"Alternate credits prioritise the closest duration and filter live versions");
+
+            // Compare a shifted, attenuated excerpt with its source and an unrelated recording.
+            float[] Noise(int seed)
+            {
+                var rng=new Random(seed);
+                return Enumerable.Range(0,8000*22).Select(_=>rng.NextSingle()-.5f).ToArray();
+            }
+            float[] Features(float[] samples) => AudioMatch.Features(MemoryMarshal.AsBytes(samples.AsSpan()).ToArray(), default);
+            var signal=Noise(62);
+            var snippet=signal.Skip(52837).Take(80000).Select(x=>x*.63f).ToArray();
+            var features=Features(snippet);
+            Check(AudioMatch.Matches(features,Features(signal),default),"Recognise an offset preview at a different volume");
+            var unrelated=Noise(21);
+            Array.Copy(signal,52837,unrelated,52837,24000);
+            Check(!AudioMatch.Matches(features,Features(unrelated),default),"Reject a shared intro with unrelated audio");
+            Check(!AudioMatch.Matches(Features(new float[80000]),Features(new float[96000]),default),"Reject silence");
             if (Environment.GetEnvironmentVariable("MP3_NETWORK_CHECK")=="1")
             {
                 using var cts=new CancellationTokenSource(TimeSpan.FromSeconds(65));
                 var song=(await Sources.Expand(Sources.Parse("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT"),cts.Token)).Single();
                 Check(song.Title=="Never Gonna Give You Up" && song.Art.Length>0,"Live Spotify metadata");
-                var match=await Sources.Match(song,cts.Token);
+                var plan=await Sources.Match(song,cts.Token);
+                Check(plan.Preview==null,"Direct artist match skips preview comparison");
+                var match=plan.Videos.Single();
                 Log("YouTube match "+match);
                 var meta=await Media.Yt(["--no-playlist","--no-warnings","--simulate","--print","video:%(.{title,artist,track,album,channel,uploader,ext,duration})j","-f","ba/b","--",match],cts.Token);
                 Log("YouTube metadata "+meta);

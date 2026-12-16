@@ -1,7 +1,7 @@
 [Setup]
 AppId={{6D2DBB85-0610-4317-9BA8-1B883CF257DA}
 AppName=MP3 Converter
-AppVersion=1.0.0
+AppVersion=1.0.1
 AppPublisher=aktscripts
 AppPublisherURL=https://github.com/aktscripts/mp3-converter
 AppSupportURL=https://github.com/aktscripts/mp3-converter/issues

@@ -6,7 +6,12 @@ static class Program
     static void Main()
     {
         ApplicationConfiguration.Initialize();
-        using var mutex = new Mutex(true, @"Local\mp3-converter-windows", out bool first);
+#if CHECKS
+        const string mutexName = @"Local\mp3-converter-checks";
+#else
+        const string mutexName = @"Local\mp3-converter-windows";
+#endif
+        using var mutex = new Mutex(true, mutexName, out bool first);
         if (!first) { MessageBox.Show("MP3 Converter is already open."); return; }
         Application.Run(new MainWindow());
     }

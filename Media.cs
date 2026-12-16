@@ -79,6 +79,94 @@ static class Media
         }
     }
 
+
+    static async Task<float[]> Fingerprint(string file, string work, int seconds, CancellationToken token)
+    {
+        var pcm = Path.Combine(work, "comparison.pcm");
+        await Run("ffmpeg", ["-v","error","-nostdin","-y","-protocol_whitelist","file,pipe","-i",file,
+            "-t",seconds.ToString(CultureInfo.InvariantCulture),"-map","0:a:0","-ac","1","-ar","8000","-f","f32le",pcm],
+            token, null, work);
+        var bytes = await File.ReadAllBytesAsync(pcm, token);
+        File.Delete(pcm);
+        return await Task.Run(() => AudioMatch.Features(bytes, token), token);
+    }
+
+    record Downloaded(string Url, string File, string Cover, JsonNode Tags);
+
+    static async Task<Downloaded> Download(string url, string dir, Action<int> progress, CancellationToken token)
+    {
+        Directory.CreateDirectory(dir);
+        string result = await Yt(["--no-playlist","--no-simulate","--no-warnings","--newline","--progress",
+            "--progress-template","download:PROGRESS:%(progress._percent_str)s","--print",
+            "after_move:%(.{title,artist,track,album,channel,uploader,ext,duration})j","--write-thumbnail",
+            "--match-filters","!is_live","-f","ba/b","-o","media.%(ext)s","--",url], token, line =>
+        {
+            if (double.TryParse(line[9..].TrimEnd('%', ' '), CultureInfo.InvariantCulture, out var v))
+                progress((int)Math.Clamp(v, 0, 100));
+        }, dir);
+        if (string.IsNullOrWhiteSpace(result)) throw new Exception("This video is live or unavailable.");
+        var data = JsonNode.Parse(result)!;
+        var ext = data.Field("ext");
+        if (!Regex.IsMatch(ext, @"^[a-zA-Z0-9]+$")) throw new Exception("Unsupported download format.");
+        var cover = Directory.EnumerateFiles(dir).FirstOrDefault(f =>
+            Path.GetExtension(f) is ".webp" or ".jpg" or ".png" or ".jpeg") ?? "";
+        return new(url, Path.Combine(dir, "media." + ext), cover, data);
+    }
+
+    static async Task<Downloaded> Resolve(Track track, string work, Action<string, int, string> update, CancellationToken token)
+    {
+        Sources.MatchPlan plan = new([track.Url]);
+        if (track.Source == "Spotify")
+        {
+            update("Matching on YouTube", 2, track.Label);
+            plan = await Sources.Match(track, token);
+        }
+        if (plan.Preview == null)
+        {
+            update("Connecting", 5, track.Label);
+            return await Download(plan.Videos[0], work, p => update("Downloading", 5 + p * 65 / 100, track.Label), token);
+        }
+
+        update("Checking Spotify preview", 5, track.Label);
+        var clip = Path.Combine(work, "preview.mp3");
+        using (var response = await Sources.Client.GetAsync(plan.Preview, HttpCompletionOption.ResponseHeadersRead, token))
+        {
+            response.EnsureSuccessStatusCode();
+            await response.Content.LoadIntoBufferAsync(4 * 1024 * 1024, token);
+            await File.WriteAllBytesAsync(clip, await response.Content.ReadAsByteArrayAsync(token), token);
+        }
+        var preview = await Fingerprint(clip, work, 35, token);
+        File.Delete(clip);
+        if (preview.Length < AudioMatch.MinimumFeatures) throw new Exception("The Spotify preview is too short to confirm a match.");
+
+        int compared = 0;
+        Exception? lastError = null;
+        for (int i = 0; i < plan.Videos.Length; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            int start = 6 + i * 64 / plan.Videos.Length;
+            string dir = Path.Combine(work, $"candidate-{i}");
+            string status = $"Checking audio {i + 1}/{plan.Videos.Length}";
+            update(status, start, track.Label);
+            try
+            {
+                var candidate = await Download(plan.Videos[i], dir,
+                    p => update(status, start + p * 60 / (100 * plan.Videos.Length), track.Label), token);
+                var audio = await Fingerprint(candidate.File, dir, (int)Math.Ceiling(track.Seconds) + 10, token);
+                compared++;
+                if (await Task.Run(() => AudioMatch.Matches(preview, audio, token), token))
+                    return candidate; // The verified audio is also the conversion input.
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested && ex is not IOException)
+            {
+                lastError = ex;
+            }
+        }
+        if (compared == 0 && lastError != null)
+            throw new Exception("Couldn’t check the suggested recordings. " + lastError.Message, lastError);
+        throw new Exception("None of the recordings matched Spotify’s preview. No MP3 was saved.");
+    }
+
     public static async Task<Saved> ConvertTrack(Track track, string folder, int rate,
         Action<string, int, string> update, CancellationToken token)
     {
@@ -89,25 +177,11 @@ static class Media
             string input = track.Local, url = track.Url, cover = "";
             if (input == "")
             {
-                if (track.Source == "Spotify")
-                {
-                    update("Matching on YouTube", 2, track.Label);
-                    url = await Sources.Match(track, token);
-                }
-                update("Connecting", 5, track.Label);
-                string result = await Yt(["--no-playlist","--no-simulate","--no-warnings","--newline","--progress",
-                    "--progress-template","download:PROGRESS:%(progress._percent_str)s","--print",
-                    "after_move:%(.{title,artist,track,album,channel,uploader,ext,duration})j","--write-thumbnail",
-                    "--match-filters","!is_live","-f","ba/b","-o","media.%(ext)s","--",url], token, line =>
-                {
-                    if (double.TryParse(line[9..].TrimEnd('%', ' '), CultureInfo.InvariantCulture, out var v))
-                        update("Downloading", 5 + (int)(v * .65), track.Label);
-                }, work);
-                if (string.IsNullOrWhiteSpace(result)) throw new Exception("This video is live or unavailable.");
-                var data = JsonNode.Parse(result)!;
-                var ext = data.Field("ext");
-                if (!Regex.IsMatch(ext, @"^[a-zA-Z0-9]+$")) throw new Exception("Unsupported download format.");
-                input = Path.Combine(work, "media." + ext);
+                var recording = await Resolve(track, work, update, token);
+                url = recording.Url;
+                input = recording.File;
+                cover = recording.Cover;
+                var data = recording.Tags;
                 if (track.Source == "YouTube")
                 {
                     string tag = data.Field("track");
@@ -115,7 +189,6 @@ static class Media
                     if (artist == "") artist = data.Field("channel");
                     track = track with { Title = tag == "" ? data.Field("title") : tag, Artist = artist, Album = data.Field("album") };
                 }
-                cover = Directory.EnumerateFiles(work).FirstOrDefault(f => Path.GetExtension(f) is ".webp" or ".jpg" or ".png" or ".jpeg") ?? "";
                 if (Uri.TryCreate(track.Art, UriKind.Absolute, out var art) && art.Scheme == "https" &&
                     (art.Host.EndsWith(".spotifycdn.com") || art.Host == "i.scdn.co"))
                 {
